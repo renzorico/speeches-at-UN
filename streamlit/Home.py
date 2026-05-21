@@ -1,18 +1,6 @@
 import streamlit as st
 st.set_page_config(layout="wide", page_title="UN Speeches", page_icon="🌍")
 
-# ── Temporary diagnostic — remove after confirming secrets work ──
-from data import USE_LOCAL_MODE, client
-with st.expander("Diagnostics (remove later)"):
-    st.write(f"USE_LOCAL_MODE: `{USE_LOCAL_MODE}`")
-    st.write(f"BigQuery client: `{'connected' if client else 'None'}`")
-    has_secret = "gcp_service_account" in st.secrets
-    st.write(f"gcp_service_account in secrets: `{has_secret}`")
-    if has_secret:
-        keys = list(st.secrets["gcp_service_account"].keys())
-        st.write(f"Secret keys found: `{keys}`")
-        st.write(f"client_email: `{st.secrets['gcp_service_account'].get('client_email', 'MISSING')}`")
-
 # Social sharing meta tags — replace YOUR_APP_URL with your deployed Streamlit URL
 st.markdown("""
 <meta property="og:title" content="UN Speeches — 75 Years of Diplomacy">
