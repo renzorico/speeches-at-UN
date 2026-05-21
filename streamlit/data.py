@@ -13,6 +13,7 @@ from pathlib import Path
 # ============================================================
 PROJECT_ROOT = Path(__file__).parent.parent
 CLEAN_DATA_PATH = PROJECT_ROOT / 'data' / 'speeches_paragraphs.csv'
+TOPICS_META_PATH = Path(__file__).parent / 'topics_meta.csv'
 MENTIONED_COUNTRIES_PATH = Path(__file__).parent / 'mentioned_countries_agg.csv'
 
 gcp_project = os.getenv('GCP_PROJECT_ID') or st.secrets.get('GCP_PROJECT_ID', 'speeches-at-un')
@@ -93,7 +94,10 @@ def load_clean_data():
 @st.cache_data
 def load_topics_meta():
     """Load only the columns needed for topic-based pages (map, trends, histogram).
-    Much lighter than load_clean_data() — skips all speech text columns."""
+    Prefers the lightweight topics_meta.csv (tracked in git, ~5 MB) over the full
+    speeches CSV (512 MB, not deployed).  Falls back to full CSV if meta file is missing."""
+    if TOPICS_META_PATH.exists():
+        return pd.read_csv(TOPICS_META_PATH)
     if CLEAN_DATA_PATH.exists():
         return pd.read_csv(CLEAN_DATA_PATH, usecols=['year', 'country', 'iso', 'continent', 'topic'])
     return None

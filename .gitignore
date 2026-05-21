@@ -6,7 +6,7 @@ data/
 .env
 .envrc
 *.json
-.streamlit/secrets.toml
+**/.streamlit/secrets.toml
 
 # Python
 __pycache__/
