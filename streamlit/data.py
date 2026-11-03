@@ -13,6 +13,7 @@ from pathlib import Path
 # ============================================================
 PROJECT_ROOT = Path(__file__).parent.parent
 CLEAN_DATA_PATH = PROJECT_ROOT / 'data' / 'speeches_paragraphs.csv'
+SLIM_DATA_PATH = Path(__file__).parent / 'speeches_slim.parquet'
 TOPICS_META_PATH = Path(__file__).parent / 'topics_meta.csv'
 MENTIONED_COUNTRIES_PATH = Path(__file__).parent / 'mentioned_countries_agg.csv'
 
@@ -86,9 +87,13 @@ def load_stopwords():
 # ============================================================
 @st.cache_data
 def load_clean_data():
-    """Load cleaned speeches from CSV"""
+    """Load speeches (year, country, iso, topic, speeches).
+    Prefers the full local CSV; falls back to the slim parquet tracked in git
+    so deployments without the 512 MB CSV still work."""
     if CLEAN_DATA_PATH.exists():
         return pd.read_csv(CLEAN_DATA_PATH)
+    if SLIM_DATA_PATH.exists():
+        return pd.read_parquet(SLIM_DATA_PATH)
     return None
 
 @st.cache_data

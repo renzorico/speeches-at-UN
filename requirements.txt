@@ -28,3 +28,4 @@ openai>=1.0.0
 
 # Country data
 pycountry>=23.12.11
+pyarrow>=14.0.0

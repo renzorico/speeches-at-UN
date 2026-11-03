@@ -10,3 +10,4 @@ requests>=2.31.0
 google-cloud-bigquery>=3.14.0
 google-auth>=2.25.0
 pycountry>=23.12.11
+pyarrow>=14.0.0
