@@ -93,7 +93,11 @@ def load_clean_data():
     if CLEAN_DATA_PATH.exists():
         return pd.read_csv(CLEAN_DATA_PATH)
     if SLIM_DATA_PATH.exists():
-        return pd.read_parquet(SLIM_DATA_PATH)
+        df = pd.read_parquet(SLIM_DATA_PATH)
+        # Stored as categoricals for size; string ops downstream need plain strings.
+        for col in ('country', 'iso', 'topic'):
+            df[col] = df[col].astype(str)
+        return df
     return None
 
 @st.cache_data
