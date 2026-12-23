@@ -1,18 +1,22 @@
 "use client";
 
 import { type FormEvent, useEffect, useState } from "react";
-import { Controls, Loading, PageHeader, SelectField } from "@/components/ui";
+import { Field, Loading, type Option, Select, Switch, Workspace, yearOptions } from "@/components/ui";
+import { countryOptions, formatCountry } from "@/lib/countries";
 import { type Meta, useJson } from "@/lib/data";
+import { pageAt } from "@/lib/pages";
+import { DEFAULT_LIMIT, LIMITS } from "@/lib/search";
 import { extractSnippet, highlightSegments, queryTerms } from "@/lib/snippet";
-import { formatTopic } from "@/lib/topics";
+import { formatTopic, topicVars } from "@/lib/palette";
 import { useUrlState } from "@/lib/useUrlState";
 
-const ALL_TOPICS = "";
-const MAX_RESULTS = 50;
-const SORT_OPTIONS = [
-  { value: "recent", label: "Most recent" },
-  { value: "oldest", label: "Oldest first" },
-];
+const PAGE = pageAt("/search");
+const ALL = "";
+const NEWEST = "recent";
+const OLDEST = "oldest";
+const JUNK_TOPIC = "bla_bla";
+const SUGGESTIONS = ['"put an end to mankind"', "apartheid", '"rising seas"', "Hiroshima", "vaccine", '"nuclear-weapon-free"', "dinosaurs"];
+const LIMIT_OPTIONS: Option[] = LIMITS.map((limit) => ({ value: String(limit), label: String(limit) }));
 
 interface SearchResult {
   year: number;
@@ -22,170 +26,205 @@ interface SearchResult {
   text: string;
 }
 
-interface SearchResponse {
-  total: number;
-  results: SearchResult[];
-}
-
 interface SearchState {
   key: string;
-  data: SearchResponse | null;
+  results: SearchResult[];
   error: string | null;
 }
 
-interface SearchFormProps {
-  topics: { value: string; label: string }[];
-  initialQuery: string;
-  initialTopic: string;
-  initialSort: string;
-  onSubmit: (query: string, topic: string, sort: string) => void;
-}
-
-function SearchForm({ topics, initialQuery, initialTopic, initialSort, onSubmit }: SearchFormProps) {
-  const [query, setQuery] = useState(initialQuery);
-  const [topic, setTopic] = useState(initialTopic);
-  const [sort, setSort] = useState(initialSort);
-
-  function handleSubmit(event: FormEvent) {
-    event.preventDefault();
-    onSubmit(query.trim(), topic, sort);
-  }
-
-  return (
-    <form onSubmit={handleSubmit} role="search">
-      <Controls>
-        <div>
-          <label htmlFor="search-query" className="mb-1 block text-sm font-medium text-slate-700">
-            Enter the text to search
-          </label>
-          <input
-            id="search-query"
-            type="search"
-            value={query}
-            maxLength={200}
-            onChange={(event) => setQuery(event.target.value)}
-            placeholder='e.g. war, "climate change", nuclear -weapons'
-            className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 focus:border-un-blue focus:outline-none focus:ring-2 focus:ring-un-blue/30"
-          />
-        </div>
-        <SelectField
-          label="Topic"
-          value={topic}
-          options={[{ value: ALL_TOPICS, label: "All Topics" }, ...topics]}
-          onChange={setTopic}
-        />
-        <SelectField label="Sort by" value={sort} options={SORT_OPTIONS} onChange={setSort} />
-      </Controls>
-      <button
-        type="submit"
-        className="mb-6 rounded-md bg-un-blue px-5 py-2 font-medium text-white hover:bg-un-navy focus:outline-none focus:ring-2 focus:ring-un-blue/50"
-      >
-        Search
-      </button>
-    </form>
+function Highlighted({ text, terms }: { text: string; terms: string[] }) {
+  return highlightSegments(text, terms).map((segment, position) =>
+    segment.match ? <mark key={position}>{segment.text}</mark> : <span key={position}>{segment.text}</span>,
   );
 }
 
-function ResultCard({ result, index, terms }: { result: SearchResult; index: number; terms: string[] }) {
+function Result({ result, terms }: { result: SearchResult; terms: string[] }) {
   const snippet = extractSnippet(result.text, terms);
   return (
-    <li className="rounded-lg border border-slate-200 p-4">
-      <h3 className="font-semibold">
-        {index}. Speech of {result.country} in <span className="underline">{result.year}</span>
-        <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs font-normal text-slate-600">
-          {formatTopic(result.topic)}
-        </span>
-      </h3>
-      <p className="mt-2 text-slate-800">
-        {highlightSegments(snippet, terms).map((segment, position) =>
-          segment.match ? (
-            <mark key={position} className="bg-yellow-200 font-semibold">
-              {segment.text}
-            </mark>
-          ) : (
-            <span key={position}>{segment.text}</span>
-          ),
-        )}
-      </p>
-      <details className="mt-2 text-sm text-slate-600">
-        <summary className="cursor-pointer text-un-blue">Show full paragraph</summary>
-        <p className="mt-2">{result.text}</p>
-      </details>
+    <li className="result">
+      <p className="result__year">{result.year}</p>
+      <div>
+        <h2>
+          {formatCountry(result.country)} <span style={topicVars(result.topic)}>{formatTopic(result.topic)}</span>
+        </h2>
+        <p>
+          <Highlighted text={snippet} terms={terms} />
+        </p>
+        {snippet.length < result.text.length ? (
+          <details>
+            <summary>Read the whole paragraph</summary>
+            <p>
+              <Highlighted text={result.text} terms={terms} />
+            </p>
+          </details>
+        ) : null}
+      </div>
     </li>
   );
+}
+
+/** "the 10 most recent" when there are more, the exact number when that is all there is. */
+function summary(found: number, limit: number, sort: string): string {
+  if (found < limit) return `${found} ${found === 1 ? "paragraph matches" : "paragraphs match"}.`;
+  return `Showing the ${limit} ${sort === OLDEST ? "oldest" : "most recent"} matches.`;
 }
 
 export default function SearchPage() {
   const meta = useJson<Meta>("/data/meta.json");
   const [query, setQuery] = useUrlState("q", "");
-  const [topic, setTopic] = useUrlState("topic", ALL_TOPICS);
-  const [sort, setSort] = useUrlState("sort", "recent");
+  const [country, setCountry] = useUrlState("country", ALL);
+  const [year, setYear] = useUrlState("year", ALL);
+  const [topic, setTopic] = useUrlState("topic", ALL);
+  const [sort, setSort] = useUrlState("sort", NEWEST);
+  const [limitText, setLimit] = useUrlState("limit", String(DEFAULT_LIMIT));
   const [state, setState] = useState<SearchState | null>(null);
 
-  const requestKey = query ? `${query}\u0000${topic}\u0000${sort}` : "";
+  // What is being typed. It follows the URL when that changes from somewhere else (a link, the back button).
+  const [draft, setDraft] = useState(query);
+  const [lastQuery, setLastQuery] = useState(query);
+  if (query !== lastQuery) {
+    setLastQuery(query);
+    setDraft(query);
+  }
+
+  const limit = LIMITS.find((option) => String(option) === limitText) ?? DEFAULT_LIMIT;
+  const params = new URLSearchParams({ q: query, sort, limit: String(limit) });
+  if (country) params.set("country", country);
+  if (year) params.set("year", year);
+  if (topic) params.set("topic", topic);
+  const requestKey = query ? params.toString() : "";
 
   useEffect(() => {
     if (!requestKey) return;
     const controller = new AbortController();
-    const params = new URLSearchParams({ q: query, sort });
-    if (topic) params.set("topic", topic);
-
-    fetch(`/api/search?${params}`, { signal: controller.signal })
+    fetch(`/api/search?${requestKey}`, { signal: controller.signal })
       .then(async (response) => {
-        const body = (await response.json()) as SearchResponse & { error?: string };
+        const body = (await response.json()) as { results: SearchResult[]; error?: string };
         if (!response.ok) throw new Error(body.error ?? `Search failed (${response.status})`);
-        setState({ key: requestKey, data: body, error: null });
+        setState({ key: requestKey, results: body.results, error: null });
       })
       .catch((error: Error) => {
-        if (error.name !== "AbortError") setState({ key: requestKey, data: null, error: error.message });
+        if (error.name !== "AbortError") setState({ key: requestKey, results: [], error: error.message });
       });
     return () => controller.abort();
-  }, [requestKey, query, topic, sort]);
+  }, [requestKey]);
 
-  const current = state && state.key === requestKey ? state : null;
-  const terms = queryTerms(query);
-  const topicOptions = (meta.data?.topics ?? []).map((item) => ({ value: item.name, label: formatTopic(item.name) }));
+  /** Changing a filter also searches for whatever has been typed so far. */
+  const withDraft = (setValue: (next: string) => void) => (next: string) => {
+    setQuery(draft.trim());
+    setValue(next);
+  };
 
-  function handleSubmit(nextQuery: string, nextTopic: string, nextSort: string) {
-    setQuery(nextQuery);
-    setTopic(nextTopic);
-    setSort(nextSort);
+  function handleSubmit(event: FormEvent) {
+    event.preventDefault();
+    setQuery(draft.trim());
   }
 
-  return (
-    <>
-      <PageHeader
-        title="Speech Search"
-        caption="Search across all 117,000+ paragraphs. Words match their inflections (war finds wars); use quotes for exact phrases and a minus sign to exclude a word."
-      />
-      <SearchForm
-        key={`${query}|${topic}|${sort}`}
-        topics={topicOptions}
-        initialQuery={query}
-        initialTopic={topic}
-        initialSort={sort}
-        onSubmit={handleSubmit}
-      />
+  const current = state?.key === requestKey ? state : null;
+  const terms = queryTerms(query);
+  const years = meta.data ? yearOptions(meta.data.yearMin, meta.data.yearMax) : [];
+  const topics = [...(meta.data?.topics ?? []).map((item) => item.name), JUNK_TOPIC];
 
-      {!query ? null : current === null ? (
+  return (
+    <Workspace
+      page={PAGE}
+      scrolls
+      controls={
+        <>
+          <Field label="Country">
+            <Select
+              label="Country"
+              value={country}
+              options={[{ value: ALL, label: "Any country" }, ...countryOptions(meta.data?.countries ?? [])]}
+              onChange={withDraft(setCountry)}
+            />
+          </Field>
+          <Field label="Year">
+            <Select
+              label="Year"
+              value={year}
+              options={[{ value: ALL, label: "Any year" }, ...years]}
+              onChange={withDraft(setYear)}
+            />
+          </Field>
+          <Field label="Topic">
+            <Select
+              label="Topic"
+              value={topic}
+              options={[
+                { value: ALL, label: "Any topic" },
+                ...topics.map((name) => ({ value: name, label: formatTopic(name) })),
+              ]}
+              onChange={withDraft(setTopic)}
+            />
+          </Field>
+          <Field label="Order">
+            <Switch
+              label="Order"
+              value={sort}
+              options={[
+                { value: NEWEST, label: "Newest" },
+                { value: OLDEST, label: "Oldest" },
+              ]}
+              onChange={withDraft(setSort)}
+            />
+          </Field>
+          <Field label="Results">
+            <Switch
+              label="Number of results"
+              value={String(limit)}
+              options={LIMIT_OPTIONS}
+              onChange={withDraft(setLimit)}
+            />
+          </Field>
+          <p className="note">Use quotation marks for an exact phrase, and a minus sign to leave a word out.</p>
+        </>
+      }
+    >
+      <form onSubmit={handleSubmit} role="search" className="search">
+        <input
+          type="search"
+          aria-label="Words to search for"
+          value={draft}
+          maxLength={200}
+          onChange={(event) => setDraft(event.target.value)}
+          placeholder="Search the speeches"
+          autoComplete="off"
+        />
+        <button type="submit" className="button">
+          Search
+        </button>
+      </form>
+
+      {!query ? (
+        <div className="suggestions">
+          <p className="field__label">Try one of these</p>
+          <ul>
+            {SUGGESTIONS.map((word) => (
+              <li key={word}>
+                <button type="button" onClick={() => setQuery(word)}>
+                  {word.replaceAll('"', "")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : current === null ? (
         <Loading />
       ) : current.error ? (
         <Loading error={current.error} />
-      ) : current.data && current.data.results.length > 0 ? (
-        <section aria-live="polite">
-          <p className="mb-4 rounded-lg bg-un-blue/10 p-3 text-sm">
-            {current.data.total.toLocaleString("en-US")} paragraph(s) matched — showing the{" "}
-            {Math.min(current.data.total, MAX_RESULTS)} {sort === "oldest" ? "oldest" : "most recent"}.
-          </p>
-          <ul className="space-y-4">
-            {current.data.results.map((result, position) => (
-              <ResultCard key={`${result.year}-${result.country}-${position}`} result={result} index={position + 1} terms={terms} />
-            ))}
-          </ul>
-        </section>
+      ) : current.results.length === 0 ? (
+        <p className="notice">No paragraph matches this search. Try fewer filters or another word.</p>
       ) : (
-        <p className="rounded-lg bg-amber-50 p-3 text-amber-900">This word is not present in any speech.</p>
+        <section className="results" aria-live="polite">
+          <p className="note">{summary(current.results.length, limit, sort)}</p>
+          <ol>
+            {current.results.map((result, position) => (
+              <Result key={`${result.year}-${result.country}-${position}`} result={result} terms={terms} />
+            ))}
+          </ol>
+        </section>
       )}
-    </>
+    </Workspace>
   );
 }

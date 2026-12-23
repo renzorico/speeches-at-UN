@@ -1,40 +1,64 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
-
-export function PageHeader({ title, caption }: { title: string; caption?: ReactNode }) {
-  return (
-    <header className="mb-6">
-      <h1 className="text-3xl font-semibold tracking-tight text-slate-900">{title}</h1>
-      {caption ? <p className="mt-2 max-w-3xl text-slate-600">{caption}</p> : null}
-    </header>
-  );
-}
-
-export function Loading({ error }: { error?: string | null }) {
-  if (error) {
-    return (
-      <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
-        {error}
-      </p>
-    );
-  }
-  return <div className="h-[420px] animate-pulse rounded-lg bg-slate-100" aria-label="Loading" />;
-}
-
-export function Controls({ children }: { children: ReactNode }) {
-  return <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{children}</div>;
-}
-
-const FIELD_CLASS =
-  "w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-slate-900 focus:border-un-blue focus:outline-none focus:ring-2 focus:ring-un-blue/30";
+import { type CSSProperties, type ReactNode, useId, useState } from "react";
+import type { Page } from "@/lib/pages";
 
 export interface Option {
   value: string;
   label: string;
 }
 
-export function SelectField({
+/** One screen: choose on the left, see in the middle, read on the right. */
+export function Workspace({
+  page,
+  controls,
+  read,
+  children,
+  style,
+  scrolls = false,
+}: {
+  page: Page;
+  controls?: ReactNode;
+  read?: ReactNode;
+  children: ReactNode;
+  style?: CSSProperties;
+  /** For pages with a long list, which cannot fit one screen. */
+  scrolls?: boolean;
+}) {
+  return (
+    <div className="work" data-scrolls={scrolls || undefined} data-read={read ? true : undefined} style={style}>
+      <div className="work__side">
+        <header>
+          <h1>{page.label}</h1>
+          <p>{page.line}</p>
+        </header>
+        {controls}
+      </div>
+      <div className="work__stage">{children}</div>
+      {read ? <aside className="work__side work__side--read">{read}</aside> : null}
+    </div>
+  );
+}
+
+export function Loading({ page, error }: { page?: Page; error?: string | null }) {
+  const message = (
+    <p className="notice" role={error ? "alert" : "status"}>
+      {error ?? "Loading…"}
+    </p>
+  );
+  return page ? <Workspace page={page}>{message}</Workspace> : message;
+}
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="field">
+      <p className="field__label">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+export function Select({
   label,
   value,
   options,
@@ -45,108 +69,103 @@ export function SelectField({
   options: Option[];
   onChange: (next: string) => void;
 }) {
-  const id = useId();
   return (
-    <div>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
-        {label}
-      </label>
-      <select id={id} className={FIELD_CLASS} value={value} onChange={(event) => onChange(event.target.value)}>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+    <select className="select" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** A choice between two or three things, all visible. */
+export function Switch({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: Option[];
+  onChange: (next: string) => void;
+}) {
+  return (
+    <div className="switch" role="group" aria-label={label}>
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={option.value === value}
+          onClick={() => onChange(option.value)}
+        >
+          {option.label}
+        </button>
+      ))}
     </div>
   );
 }
 
-export function YearRangeField({
-  label,
+/** Newest first, because that is what people look for. */
+export function yearOptions(min: number, max: number): Option[] {
+  return Array.from({ length: Math.max(0, max - min + 1) }, (_, offset) => {
+    const year = String(max - offset);
+    return { value: year, label: year };
+  });
+}
+
+export function YearRange({
   min,
   max,
-  value,
+  value: [start, end],
   onChange,
 }: {
-  label: string;
   min: number;
   max: number;
   value: [number, number];
   onChange: (next: [number, number]) => void;
 }) {
-  const [start, end] = value;
   return (
-    <div>
-      <span className="mb-1 block text-sm font-medium text-slate-700">
-        {label}: {start}–{end}
-      </span>
-      <div className="flex flex-col gap-1">
-        <input
-          type="range"
-          aria-label={`${label} start`}
-          min={min}
-          max={max}
-          value={start}
-          onChange={(event) => onChange([Math.min(Number(event.target.value), end), end])}
-          className="accent-un-blue"
-        />
-        <input
-          type="range"
-          aria-label={`${label} end`}
-          min={min}
-          max={max}
-          value={end}
-          onChange={(event) => onChange([start, Math.max(Number(event.target.value), start)])}
-          className="accent-un-blue"
-        />
-      </div>
+    <div className="field__pair">
+      <Select
+        label="First year"
+        value={String(start)}
+        options={yearOptions(min, end)}
+        onChange={(next) => onChange([Number(next), end])}
+      />
+      <span>to</span>
+      <Select
+        label="Last year"
+        value={String(end)}
+        options={yearOptions(start, max)}
+        onChange={(next) => onChange([start, Number(next)])}
+      />
     </div>
   );
 }
 
-export function ToggleField({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: (next: boolean) => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(event) => onChange(event.target.checked)}
-        className="h-4 w-4 accent-un-blue"
-      />
-      {label}
-    </label>
-  );
-}
-
-/** Multi-select over a long list: type to search, pick to add, click a chip to remove. */
-export function MultiPickField({
+/** Pick several from a long list: type to find, choose to add, click a name to remove it. */
+export function MultiPick({
   label,
   options,
   selected,
   onChange,
-  placeholder = "Type to add…",
+  placeholder,
 }: {
   label: string;
   options: Option[];
   selected: string[];
   onChange: (next: string[]) => void;
-  placeholder?: string;
+  placeholder: string;
 }) {
   const id = useId();
   const [draft, setDraft] = useState("");
-  const labelByValue = new Map(options.map((option) => [option.value, option.label]));
+  const labels = new Map(options.map((option) => [option.value, option.label]));
 
   function handleInput(text: string) {
-    const match = options.find((option) => option.label.toLowerCase() === text.toLowerCase());
+    const match = options.find((option) => option.label.toLowerCase() === text.trim().toLowerCase());
     if (match && !selected.includes(match.value)) {
       onChange([...selected, match.value]);
       setDraft("");
@@ -156,14 +175,11 @@ export function MultiPickField({
   }
 
   return (
-    <div>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
-        {label}
-      </label>
+    <>
       <input
-        id={id}
+        className="input"
+        aria-label={label}
         list={`${id}-options`}
-        className={FIELD_CLASS}
         value={draft}
         placeholder={placeholder}
         onChange={(event) => handleInput(event.target.value)}
@@ -175,60 +191,70 @@ export function MultiPickField({
             <option key={option.value} value={option.label} />
           ))}
       </datalist>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {selected.map((value) => (
-          <button
-            key={value}
-            type="button"
-            onClick={() => onChange(selected.filter((item) => item !== value))}
-            className="rounded-full bg-un-blue/10 px-3 py-1 text-sm text-slate-800 hover:bg-un-blue/20"
-            aria-label={`Remove ${labelByValue.get(value) ?? value}`}
-          >
-            {labelByValue.get(value) ?? value} ×
-          </button>
-        ))}
-      </div>
-    </div>
+      {selected.length > 0 ? (
+        <div className="chosen">
+          {selected.map((value) => (
+            <button
+              key={value}
+              type="button"
+              aria-label={`Remove ${labels.get(value) ?? value}`}
+              onClick={() => onChange(selected.filter((item) => item !== value))}
+            >
+              {labels.get(value) ?? value}
+              <span aria-hidden="true">×</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </>
   );
 }
 
-/** Toggle chips for a short list (topics). */
-export function ChipToggleField({
-  label,
-  options,
-  selected,
-  onChange,
+export interface RankItem {
+  id: string;
+  name: string;
+  /** From 0 to 1. */
+  share: number;
+  value: string;
+  colour?: string;
+  /** A mark on the bar to compare with, from 0 to 1. */
+  mark?: number;
+}
+
+/** Names with bars. They are buttons when something happens on a click. */
+export function Ranking({
+  items,
+  active,
+  onPick,
 }: {
-  label: string;
-  options: Option[];
-  selected: string[];
-  onChange: (next: string[]) => void;
+  items: RankItem[];
+  active?: string | null;
+  onPick?: (id: string) => void;
 }) {
   return (
-    <fieldset className="sm:col-span-2 lg:col-span-3">
-      <legend className="mb-1 text-sm font-medium text-slate-700">{label}</legend>
-      <div className="flex flex-wrap gap-2">
-        {options.map((option) => {
-          const active = selected.includes(option.value);
-          return (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={active}
-              onClick={() =>
-                onChange(active ? selected.filter((item) => item !== option.value) : [...selected, option.value])
-              }
-              className={`rounded-full border px-3 py-1 text-sm transition-colors ${
-                active
-                  ? "border-un-blue bg-un-blue text-white"
-                  : "border-slate-300 bg-white text-slate-700 hover:border-un-blue"
-              }`}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
-    </fieldset>
+    <ol className="ranking">
+      {items.map((item) => {
+        const content = (
+          <>
+            <span>{item.name}</span>
+            <b>{item.value}</b>
+            <i>
+              {item.mark === undefined ? null : <em style={{ left: `${item.mark * 100}%` }} />}
+            </i>
+          </>
+        );
+        return (
+          <li key={item.id} style={{ "--share": item.share, ...(item.colour && { "--c": item.colour }) } as CSSProperties}>
+            {onPick ? (
+              <button type="button" aria-pressed={item.id === active} onClick={() => onPick(item.id)}>
+                {content}
+              </button>
+            ) : (
+              <div>{content}</div>
+            )}
+          </li>
+        );
+      })}
+    </ol>
   );
 }

@@ -1,9 +1,11 @@
 import { createClient } from "@supabase/supabase-js";
 import { NextResponse } from "next/server";
+import { DEFAULT_LIMIT, LIMITS } from "@/lib/search";
 
 const MAX_QUERY_LENGTH = 200;
-const MAX_RESULTS = 50;
 const TOPIC_PATTERN = /^[a-z_]+$/;
+const MAX_COUNTRY_LENGTH = 100;
+const YEAR_PATTERN = /^\d{4}$/;
 const CACHE_HEADERS = { "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" };
 
 interface SearchRow {
@@ -12,7 +14,6 @@ interface SearchRow {
   iso: string | null;
   topic: string;
   speeches: string;
-  total_matches: number;
 }
 
 export async function GET(request: Request) {
@@ -20,12 +21,27 @@ export async function GET(request: Request) {
   const query = (searchParams.get("q") ?? "").trim();
   const topic = searchParams.get("topic") ?? "";
   const newestFirst = searchParams.get("sort") !== "oldest";
+  const country = searchParams.get("country") ?? "";
+  const year = searchParams.get("year") ?? "";
+  const limitText = searchParams.get("limit") ?? String(DEFAULT_LIMIT);
+  const limit = LIMITS.find((option) => String(option) === limitText);
 
   if (query.length === 0 || query.length > MAX_QUERY_LENGTH) {
     return NextResponse.json({ error: `Query must be 1-${MAX_QUERY_LENGTH} characters.` }, { status: 400 });
   }
   if (topic !== "" && !TOPIC_PATTERN.test(topic)) {
     return NextResponse.json({ error: "Invalid topic." }, { status: 400 });
+  }
+
+  if (country.length > MAX_COUNTRY_LENGTH) {
+    return NextResponse.json({ error: "Invalid country." }, { status: 400 });
+  }
+  if (year !== "" && !YEAR_PATTERN.test(year)) {
+    return NextResponse.json({ error: "Invalid year." }, { status: 400 });
+  }
+
+  if (limit === undefined) {
+    return NextResponse.json({ error: `Limit must be one of ${LIMITS.join(", ")}.` }, { status: 400 });
   }
 
   const supabaseUrl = process.env.SUPABASE_URL;
@@ -39,7 +55,9 @@ export async function GET(request: Request) {
     query_text: query,
     topic_filter: topic === "" ? null : topic,
     newest_first: newestFirst,
-    max_rows: MAX_RESULTS,
+    max_rows: limit,
+    ...(country !== "" && { country_filter: country }),
+    ...(year !== "" && { year_filter: Number(year) }),
   });
 
   if (error) {
@@ -50,7 +68,6 @@ export async function GET(request: Request) {
   const rows = (data ?? []) as SearchRow[];
   return NextResponse.json(
     {
-      total: rows.length > 0 ? Number(rows[0].total_matches) : 0,
       results: rows.map((row) => ({
         year: row.year,
         country: row.country,

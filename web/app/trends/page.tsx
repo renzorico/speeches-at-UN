@@ -1,152 +1,132 @@
 "use client";
 
-import type { Data } from "plotly.js";
 import { useMemo } from "react";
-import Plot from "@/components/Plot";
-import { ChipToggleField, Controls, Loading, MultiPickField, PageHeader, ToggleField } from "@/components/ui";
+import Ribbons, { type RibbonPeriod } from "@/components/Ribbons";
+import TopicTags from "@/components/TopicTags";
+import { Field, Loading, MultiPick, Switch, Workspace } from "@/components/ui";
+import { countryOptions, formatCountry } from "@/lib/countries";
 import { type CountsData, type Meta, useJson } from "@/lib/data";
-import { DEFAULT_TOPIC, formatTopic } from "@/lib/topics";
+import { pageAt } from "@/lib/pages";
+import { SHARED_TOPIC, TOPIC_ORDER } from "@/lib/palette";
 import { useUrlList, useUrlState } from "@/lib/useUrlState";
 
-const DEFAULT_COUNTRY = "United States of America";
+const PAGE = pageAt("/trends");
+const SHARE = "1";
+const COUNT = "0";
+const PERIOD_YEARS = 5;
+const MAX_COUNTRIES = 3;
+const EVERYONE = "";
 
-interface TrendsChartProps {
-  meta: Meta;
-  counts: CountsData;
-  topics: string[];
-  countries: string[];
-  normalize: boolean;
+interface Chart {
+  speaker: string;
+  periods: RibbonPeriod[];
 }
 
-function TrendsChart({ meta, counts, topics, countries, normalize }: TrendsChartProps) {
-  const { traces, title, yLabel } = useMemo(() => {
-    const topicIndexByName = new Map(meta.topics.map((topic, index) => [topic.name, index]));
-    const countryIndexByName = new Map(meta.countries.map((country, index) => [country, index]));
-    const selectedTopics = new Set(topics.map((name) => topicIndexByName.get(name)));
-    const selectedCountries = new Set(countries.map((name) => countryIndexByName.get(name)));
-    const hasCountries = countries.length > 0;
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-    const yearTotals = new Map<number, number>();
-    const seriesByKey = new Map<string, Map<number, number>>();
+function buildChart(meta: Meta, counts: CountsData, topics: string[], speaker: string, share: boolean): Chart {
+  const country = meta.countries.indexOf(speaker);
+  const position = new Map(topics.map((name, index) => [meta.topics.findIndex((topic) => topic.name === name), index]));
+  const periodOf = (year: number) => Math.floor(year / PERIOD_YEARS);
+  const first = periodOf(meta.yearMin);
+  const totals = Array.from({ length: periodOf(meta.yearMax) - first + 1 }, () => new Array<number>(topics.length).fill(0));
+  for (const [year, rowCountry, topic, count] of counts.rows) {
+    const index = position.get(topic);
+    if (index === undefined || (speaker !== EVERYONE && rowCountry !== country)) continue;
+    totals[periodOf(year) - first][index] += count;
+  }
+  return {
+    speaker,
+    periods: totals.map((values, at) => {
+      const total = sum(values) || 1;
+      return {
+        label: String(Math.max(meta.yearMin, (first + at) * PERIOD_YEARS)),
+        values: share ? values.map((value) => (value / total) * 100) : values,
+      };
+    }),
+  };
+}
 
-    for (const [year, countryIndex, topicIndex, count] of counts.rows) {
-      yearTotals.set(year, (yearTotals.get(year) ?? 0) + count);
-      if (!selectedTopics.has(topicIndex)) continue;
-      if (hasCountries && !selectedCountries.has(countryIndex)) continue;
+function TrendsBody({ meta, counts }: { meta: Meta; counts: CountsData }) {
+  const [chosen, setChosen] = useUrlList("topics", []);
+  const [named, setCountries] = useUrlList("countries", []);
+  const [mode, setMode] = useUrlState("pct", SHARE);
+  const share = mode === SHARE;
+  // The names come from the URL, where anything can be written.
+  const countries = named.filter((name) => meta.countries.includes(name)).slice(0, MAX_COUNTRIES);
+  const countriesKey = countries.join("|");
+  // Every country talks about the UN itself, all the time. It would only push the rest down.
+  const topics = useMemo(
+    () => TOPIC_ORDER.filter((name) => name !== SHARED_TOPIC && meta.topics.some((topic) => topic.name === name)),
+    [meta],
+  );
+  const charts = useMemo(
+    () => (countriesKey === "" ? [EVERYONE] : countriesKey.split("|")).map((name) => buildChart(meta, counts, topics, name, share)),
+    [meta, counts, topics, countriesKey, share],
+  );
+  const tallest = Math.max(1, ...charts.flatMap((chart) => chart.periods.map((period) => sum(period.values))));
 
-      const key = hasCountries ? `${countryIndex}|${topicIndex}` : `${topicIndex}`;
-      const series = seriesByKey.get(key) ?? new Map<number, number>();
-      series.set(year, (series.get(year) ?? 0) + count);
-      seriesByKey.set(key, series);
-    }
-
-    const showTopicInName = topics.length > 1;
-    const showCountryInName = hasCountries && (countries.length > 1 || topics.length <= 1);
-    const built: Data[] = [];
-
-    const orderedKeys = hasCountries
-      ? countries.flatMap((country) => topics.map((topic) => `${countryIndexByName.get(country)}|${topicIndexByName.get(topic)}`))
-      : topics.map((topic) => `${topicIndexByName.get(topic)}`);
-
-    for (const key of orderedKeys) {
-      const series = seriesByKey.get(key);
-      if (!series) continue;
-      const [first, second] = key.split("|").map(Number);
-      const topicName = formatTopic(meta.topics[hasCountries ? second : first].name);
-      const countryName = hasCountries ? meta.countries[first] : "";
-      const nameParts = [
-        showCountryInName ? countryName : "",
-        showTopicInName || !hasCountries ? topicName : "",
-      ].filter(Boolean);
-
-      const years = [...series.keys()].sort((a, b) => a - b);
-      built.push({
-        type: "scatter",
-        mode: "lines+markers",
-        name: nameParts.join(" — ") || topicName,
-        x: years,
-        y: years.map((year) => {
-          const value = series.get(year) ?? 0;
-          return normalize ? Math.round((value / (yearTotals.get(year) ?? 1)) * 10000) / 100 : value;
-        }),
-        line: { shape: "spline" },
-      });
-    }
-
-    const topicTitle = topics.map(formatTopic).join(", ");
-    return {
-      traces: built,
-      title: `${topicTitle} — ${hasCountries ? countries.join(", ") : "global"}`,
-      yLabel: normalize ? "% of yearly paragraphs" : "Paragraphs",
-    };
-  }, [meta, counts, topics, countries, normalize]);
+  const toggle = (name: string) =>
+    setChosen(chosen.includes(name) ? chosen.filter((item) => item !== name) : [...chosen, name]);
 
   return (
-    <Plot
-      data={traces}
-      layout={{
-        title: { text: title },
-        height: 500,
-        xaxis: { title: { text: "Year" } },
-        yaxis: { title: { text: yLabel } },
-        legend: { orientation: "h", y: -0.2 },
-      }}
-    />
+    <Workspace
+      page={PAGE}
+      controls={
+        <>
+          <Field label="Measure">
+            <Switch
+              label="Measure"
+              value={share ? SHARE : COUNT}
+              options={[
+                { value: SHARE, label: "Share" },
+                { value: COUNT, label: "Paragraphs" },
+              ]}
+              onChange={setMode}
+            />
+          </Field>
+          <Field label={`Compare up to ${MAX_COUNTRIES} countries`}>
+            <MultiPick
+              label="Add a country"
+              options={countryOptions(meta.countries)}
+              selected={countries}
+              onChange={(next) => setCountries(next.slice(-MAX_COUNTRIES))}
+              placeholder={countries.length === 0 ? "All countries" : "Add another"}
+            />
+          </Field>
+          <Field label="Highlight">
+            <TopicTags topics={topics} active={chosen} onToggle={toggle} />
+          </Field>
+          <p className="note">Periods of five years. Talk about the UN itself is left out.</p>
+        </>
+      }
+    >
+      <div className="view">
+        <div className="ribbons">
+          {charts.map((chart) => (
+            <Ribbons
+              key={chart.speaker}
+              title={chart.speaker === EVERYONE ? undefined : formatCountry(chart.speaker)}
+              topics={topics}
+              periods={chart.periods}
+              tallest={tallest}
+              chosen={chosen}
+              onToggle={toggle}
+              format={(value) => (share ? `${value < 1 ? "<1" : Math.round(value)}%` : Math.round(value).toLocaleString("en-US"))}
+            />
+          ))}
+        </div>
+      </div>
+    </Workspace>
   );
 }
 
 export default function TrendsPage() {
   const meta = useJson<Meta>("/data/meta.json");
   const counts = useJson<CountsData>("/data/counts.json");
-  const [topics, setTopics] = useUrlList("topics", [DEFAULT_TOPIC]);
-  const [countries, setCountries] = useUrlList("countries", [DEFAULT_COUNTRY]);
-  const [normalizeFlag, setNormalizeFlag] = useUrlState("pct", "0");
-
-  return (
-    <>
-      <PageHeader
-        title="Topic Trends Over Time"
-        caption="How often each topic appears in UN speeches per year, globally or for a specific country."
-      />
-      {meta.data && counts.data ? (
-        <>
-          <Controls>
-            <ChipToggleField
-              label="Topic(s)"
-              options={meta.data.topics.map((topic) => ({ value: topic.name, label: formatTopic(topic.name) }))}
-              selected={topics}
-              onChange={setTopics}
-            />
-            <MultiPickField
-              label="Country(s) — leave empty for global"
-              options={meta.data.countries.map((country) => ({ value: country, label: country }))}
-              selected={countries}
-              onChange={setCountries}
-              placeholder="Type a country…"
-            />
-            <div className="flex items-end">
-              <ToggleField
-                label="Show as % of total paragraphs per year"
-                checked={normalizeFlag === "1"}
-                onChange={(checked) => setNormalizeFlag(checked ? "1" : "0")}
-              />
-            </div>
-          </Controls>
-          {topics.length === 0 ? (
-            <p className="text-slate-600">Please select a topic to plot.</p>
-          ) : (
-            <TrendsChart
-              meta={meta.data}
-              counts={counts.data}
-              topics={topics}
-              countries={countries}
-              normalize={normalizeFlag === "1"}
-            />
-          )}
-        </>
-      ) : (
-        <Loading error={meta.error ?? counts.error} />
-      )}
-    </>
+  return meta.data && counts.data ? (
+    <TrendsBody meta={meta.data} counts={counts.data} />
+  ) : (
+    <Loading page={PAGE} error={meta.error ?? counts.error} />
   );
 }

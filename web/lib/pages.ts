@@ -1,9 +1,64 @@
-export const PAGES = [
-  { href: "/search", label: "Search", description: "Full-text search across all speeches with keyword highlighting." },
-  { href: "/map", label: "Speech Map", description: "Which countries focused on which topics, year by year." },
-  { href: "/umap", label: "Similarity", description: "A 2D projection of speech similarity — how close countries are in topic space." },
-  { href: "/trends", label: "Topic Trends", description: "How topics evolve over time globally or for a specific country." },
-  { href: "/mentioned", label: "Mentioned Countries", description: "Which countries were named in speeches, broken down by topic." },
-  { href: "/histogram", label: "Topic Histogram", description: "Compare the volume of paragraphs across topics." },
-  { href: "/wordcloud", label: "Word Cloud", description: "Key vocabulary for any country and year." },
-] as const;
+export interface Page {
+  href: string;
+  label: string;
+  /** One line under the title. */
+  line: string;
+}
+
+export const HOME: Page = {
+  href: "/",
+  label: "UN Speeches",
+  line: "What governments have said to the world, every year since 1946.",
+};
+
+export const PAGES: Page[] = [
+  {
+    href: "/overview",
+    label: "One picture",
+    line: "Every country, every year. The colour is its main topic.",
+  },
+  {
+    href: "/countries",
+    label: "Countries",
+    line: "What sets a country apart from the rest.",
+  },
+  {
+    href: "/search",
+    label: "Search",
+    line: "Look for a word in 117,496 paragraphs.",
+  },
+  {
+    href: "/map",
+    label: "Map",
+    line: "Who speaks about a topic, and how much.",
+  },
+  {
+    href: "/trends",
+    label: "Trends",
+    line: "The most discussed topic is always on top.",
+  },
+  {
+    href: "/mentioned",
+    label: "Mentioned",
+    line: "The countries that the others talk about.",
+  },
+  {
+    href: "/umap",
+    label: "Similarity",
+    line: "Countries close together spoke in similar words.",
+  },
+  {
+    href: "/histogram",
+    label: "Topics",
+    line: "The fourteen topics, by size.",
+  },
+  {
+    href: "/wordcloud",
+    label: "Words",
+    line: "The words a country used most.",
+  },
+];
+
+export function pageAt(pathname: string): Page {
+  return PAGES.find((page) => page.href === pathname) ?? HOME;
+}

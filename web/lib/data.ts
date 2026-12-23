@@ -41,6 +41,26 @@ export interface MentionedData {
   rows: [number, number, number, number][];
 }
 
+export interface Land {
+  name: string;
+  iso: string | null;
+  /** Index into Meta.countries, or null when this land never spoke. */
+  country: number | null;
+  /** One letter per year: the topic it spoke about most ("a" is the first), or "." when it did not speak. */
+  topics: string;
+  centre: [number, number];
+  /** Empty when the land is too small to draw; it becomes a dot. */
+  outline: string;
+}
+
+export interface WorldData {
+  firstYear: number;
+  topics: string[];
+  /** For every year, how many countries put each topic first. */
+  tally: number[][];
+  lands: Land[];
+}
+
 export type WordCount = [string, number];
 
 const cache = new Map<string, Promise<unknown>>();

@@ -1,155 +1,185 @@
 "use client";
 
-import { useMemo } from "react";
-import Plot from "@/components/Plot";
-import { Controls, Loading, PageHeader, SelectField } from "@/components/ui";
-import { type MentionedData, useJson } from "@/lib/data";
-import { DEFAULT_TOPIC, formatTopic } from "@/lib/topics";
+import { type CSSProperties, useMemo } from "react";
+import Globe from "@/components/Globe";
+import Timeline, { YearBars } from "@/components/Timeline";
+import TopicTags from "@/components/TopicTags";
+import { Field, Loading, Ranking, Workspace } from "@/components/ui";
+import { formatCountry, SPOKEN_NAMES } from "@/lib/countries";
+import { type Land, type MentionedData, useJson, type WorldData } from "@/lib/data";
+import { usePlayer } from "@/lib/hooks";
+import { pageAt } from "@/lib/pages";
+import { TOPIC_ORDER, topicInSentence, topicVars } from "@/lib/palette";
 import { useUrlNumber, useUrlState } from "@/lib/useUrlState";
 
-const TOP_COUNTRIES = 5;
-const MAX_BUBBLE_PX = 50;
+const PAGE = pageAt("/mentioned");
+const EVERYTHING = "";
+const NOBODY = "";
 const NO_YEAR = 0;
+const FIRST_YEAR = 1946;
+const YEARS = 76;
+const YEAR_MS = 1900;
+const LEADERS = 10;
+const LABELLED = 3;
+/** Many speakers say only "Korea". It keeps its own row, and is drawn on the South. */
+const [KOREA, SOUTH_KOREA] = ["Korea", "KOR"];
+const LAND_COLOUR = "#dde2e9";
+const NAMED_COLOUR = "#b3bac7";
+/** The blue of the United Nations flag, when no topic is chosen. */
+const UN_BLUE = { "--c": "#5b92e5", "--k": "#15171c" } as CSSProperties;
 
-function MentionedBody({ data }: { data: MentionedData }) {
-  const [topicName, setTopicName] = useUrlState("topic", DEFAULT_TOPIC);
-  const [pickedYear, setPickedYear] = useUrlNumber("year", NO_YEAR);
+/** Mentions of one country, year by year. */
+interface Named {
+  id: string;
+  name: string;
+  land: Land | null;
+  values: number[];
+}
 
-  const topicIndex = Math.max(0, data.topics.indexOf(topicName));
-  const topic = data.topics[topicIndex];
+const times = (count: number) => `${count.toLocaleString("en-US")} ${count === 1 ? "time" : "times"}`;
 
-  const { lineTraces, years, yearlyMentions } = useMemo(() => {
-    const totalByCountry = new Map<number, number>();
-    const byCountryYear = new Map<number, Map<number, number>>();
-    const yearSet = new Set<number>();
-    const perYear = new Map<number, Map<number, number>>();
+function MentionedBody({ data, world }: { data: MentionedData; world: WorldData }) {
+  const [topicName, setTopicName] = useUrlState("topic", EVERYTHING);
+  const [chosenId, setChosenId] = useUrlState("country", NOBODY);
+  const [urlYear, setUrlYear] = useUrlNumber("year", NO_YEAR);
+  const player = usePlayer(YEARS, YEAR_MS, {
+    start: Math.max(0, urlYear - FIRST_YEAR),
+    autoplay: urlYear === NO_YEAR,
+  });
+  const topicIndex = data.topics.indexOf(topicName);
+  const topic = topicIndex === -1 ? EVERYTHING : topicName;
 
+  const countries = useMemo(() => {
+    const landByIso = new Map(world.lands.map((land) => [land.iso, land]));
+    const found = new Map<string, Named>();
     for (const [year, rowTopic, country, count] of data.rows) {
-      if (rowTopic !== topicIndex) continue;
-      yearSet.add(year);
-      totalByCountry.set(country, (totalByCountry.get(country) ?? 0) + count);
-
-      const yearMap = byCountryYear.get(country) ?? new Map<number, number>();
-      yearMap.set(year, (yearMap.get(year) ?? 0) + count);
-      byCountryYear.set(country, yearMap);
-
-      const mentions = perYear.get(year) ?? new Map<number, number>();
-      mentions.set(country, (mentions.get(country) ?? 0) + count);
-      perYear.set(year, mentions);
-    }
-
-    const top = [...totalByCountry.entries()].sort((a, b) => b[1] - a[1]).slice(0, TOP_COUNTRIES);
-    const traces = top.map(([country]) => {
-      const series = byCountryYear.get(country) ?? new Map<number, number>();
-      const xs = [...series.keys()].sort((a, b) => a - b);
-      return {
-        type: "scatter" as const,
-        mode: "lines+markers" as const,
-        name: data.countries[country],
-        x: xs,
-        y: xs.map((year) => series.get(year) ?? 0),
-        line: { shape: "spline" as const },
+      if (topicIndex !== -1 && rowTopic !== topicIndex) continue;
+      const spoken = data.countries[country];
+      const iso = data.iso3[country] ?? SPOKEN_NAMES[spoken] ?? (spoken === KOREA ? KOREA : null);
+      // What is left are cities, regions and misspellings.
+      if (iso === null) continue;
+      const land = landByIso.get(iso === KOREA ? SOUTH_KOREA : iso) ?? null;
+      const named = found.get(iso) ?? {
+        id: iso,
+        name: (iso === KOREA ? null : land?.name) ?? formatCountry(spoken),
+        land,
+        values: new Array<number>(YEARS).fill(0),
       };
-    });
-    return { lineTraces: traces, years: [...yearSet].sort((a, b) => a - b), yearlyMentions: perYear };
-  }, [data, topicIndex]);
+      named.values[year - FIRST_YEAR] += count;
+      found.set(iso, named);
+    }
+    return [...found.values()];
+  }, [data, world, topicIndex]);
 
-  const selectedYear = years.includes(pickedYear) ? pickedYear : years[years.length - 1];
+  const { at } = player;
+  const year = FIRST_YEAR + at;
+  const ranked = countries
+    .filter((country) => country.values[at] > 0)
+    .sort((one, other) => other.values[at] - one.values[at]);
+  const chosen = countries.find((country) => country.id === chosenId) ?? null;
+  const leader = ranked[0];
+  const most = leader?.values[at] ?? 1;
+  // The largest first, for the two that share a place.
+  const onGlobe = ranked.filter(
+    (country, position) => ranked.findIndex((other) => other.land === country.land) === position,
+  );
+  const countByLand = new Map(onGlobe.map((country) => [country.land, country.values[at]]));
+  const perYear = useMemo(
+    () => Array.from({ length: YEARS }, (_, position) => Math.max(0, ...countries.map((item) => item.values[position]))),
+    [countries],
+  );
 
-  const bubbles = useMemo(() => {
-    const mentions = yearlyMentions.get(selectedYear) ?? new Map<number, number>();
-    const entries = [...mentions.entries()].filter(([country]) => data.iso3[country] !== null);
-    return {
-      locations: entries.map(([country]) => data.iso3[country] as string),
-      names: entries.map(([country]) => data.countries[country]),
-      counts: entries.map(([, count]) => count),
-    };
-  }, [data, yearlyMentions, selectedYear]);
-
-  const maxCount = Math.max(1, ...bubbles.counts);
+  const pick = (id: string) => setChosenId(id === chosenId ? NOBODY : id);
 
   return (
-    <>
-      <Controls>
-        <SelectField
-          label="Select topic"
-          value={topic}
-          options={data.topics.map((name) => ({ value: name, label: formatTopic(name) }))}
-          onChange={(next) => {
-            setTopicName(next);
-            setPickedYear(NO_YEAR);
+    <Workspace
+      page={PAGE}
+      style={topic === EVERYTHING ? UN_BLUE : topicVars(topic)}
+      controls={
+        <Field label="When the speech is about">
+          <div className="topics">
+            <button type="button" aria-pressed={topic === EVERYTHING} onClick={() => setTopicName(EVERYTHING)}>
+              <i aria-hidden="true" />
+              Any topic
+            </button>
+          </div>
+          <TopicTags
+            topics={TOPIC_ORDER.filter((name) => data.topics.includes(name))}
+            active={[topic]}
+            onToggle={(name) => setTopicName(name === topic ? EVERYTHING : name)}
+          />
+        </Field>
+      }
+      read={
+        <>
+          <p className="finding">
+            {chosen
+              ? `${chosen.name}: named ${times(chosen.values[at])} in ${year}`
+              : leader
+                ? `${leader.name} is the most named in ${year}`
+                : `Nobody was named in ${year}${topic ? ` about ${topicInSentence(topic)}` : ""}`}
+          </p>
+          <Ranking
+            items={ranked.slice(0, LEADERS).map((country) => ({
+              id: country.id,
+              name: country.name,
+              share: country.values[at] / most,
+              value: country.values[at].toLocaleString("en-US"),
+            }))}
+            active={chosenId}
+            onPick={pick}
+          />
+          <p className="note">Times named by all speakers. Click a country to follow it through the years.</p>
+        </>
+      }
+    >
+      <div className="view view--colour">
+        <strong className="big-year">{year}</strong>
+        <Globe
+          lands={world.lands}
+          fillOf={(land) => (countByLand.has(land) ? NAMED_COLOUR : LAND_COLOUR)}
+          spikes={onGlobe.flatMap((country, position) =>
+            country.land
+              ? [
+                  {
+                    land: country.land,
+                    size: country.values[at] / most,
+                    label: position < LABELLED || country === chosen ? country.name : undefined,
+                  },
+                ]
+              : [],
+          )}
+          focus={chosen ? chosen.land : player.running ? (leader?.land ?? null) : null}
+          onPick={(land) => {
+            if (land.iso) pick(land.iso);
           }}
+          describe={(land) => `${land.name}: named ${times(countByLand.get(land) ?? 0)} in ${year}`}
+          label={`Globe with the countries named in ${year}. A longer spike means more mentions. The list has the numbers.`}
         />
-      </Controls>
-
-      <Plot
-        data={lineTraces}
-        layout={{
-          title: { text: `Top ${TOP_COUNTRIES} most mentioned countries — ${formatTopic(topic)}` },
-          height: 400,
-          xaxis: { title: { text: "Year" } },
-          yaxis: { title: { text: "Mentions" } },
-          legend: { orientation: "h", y: -0.25 },
+      </div>
+      <Timeline
+        firstYear={FIRST_YEAR}
+        length={YEARS}
+        at={at}
+        running={player.running}
+        onToggle={player.toggle}
+        onPick={(next) => {
+          player.pick(next);
+          setUrlYear(FIRST_YEAR + next);
         }}
-        onClick={(event) => {
-          const clicked = Number(event.points[0]?.x);
-          if (Number.isFinite(clicked)) setPickedYear(clicked);
-        }}
-      />
-      <p className="mb-8 text-sm text-slate-500">Click a point on the chart to update the map for that year.</p>
-
-      <h2 className="mb-2 text-xl font-semibold">
-        Most mentioned countries in {selectedYear} — {formatTopic(topic)}
-      </h2>
-      {bubbles.locations.length === 0 ? (
-        <p className="text-slate-600">No country mentions recorded for this year and topic.</p>
-      ) : (
-        <Plot
-          data={[
-            {
-              type: "scattergeo",
-              mode: "markers",
-              locations: bubbles.locations,
-              locationmode: "ISO-3",
-              text: bubbles.names,
-              hovertemplate: "%{text}: %{marker.color} mentions<extra></extra>",
-              marker: {
-                size: bubbles.counts,
-                sizemode: "area",
-                sizeref: (2 * maxCount) / MAX_BUBBLE_PX ** 2,
-                sizemin: 3,
-                color: bubbles.counts,
-                colorscale: "Reds",
-                line: { color: "#ffffff", width: 0.5 },
-              },
-            },
-          ]}
-          layout={{
-            height: 450,
-            margin: { l: 0, r: 0, t: 0, b: 0 },
-            geo: {
-              projection: { type: "natural earth" },
-              showland: true,
-              landcolor: "#f0f0f0",
-              showocean: true,
-              oceancolor: "#d6eaf8",
-              showcoastlines: true,
-              coastlinecolor: "#aaaaaa",
-              showframe: false,
-            },
-          }}
-        />
-      )}
-    </>
+      >
+        <YearBars values={chosen ? chosen.values : perYear} at={at} />
+      </Timeline>
+    </Workspace>
   );
 }
 
 export default function MentionedPage() {
   const mentioned = useJson<MentionedData>("/data/mentioned.json");
-  return (
-    <>
-      <PageHeader title="Countries Mentioned in Speeches" caption="Which countries were named in speeches, by topic and year." />
-      {mentioned.data ? <MentionedBody data={mentioned.data} /> : <Loading error={mentioned.error} />}
-    </>
+  const world = useJson<WorldData>("/data/world.json");
+  return mentioned.data && world.data ? (
+    <MentionedBody data={mentioned.data} world={world.data} />
+  ) : (
+    <Loading page={PAGE} error={mentioned.error ?? world.error} />
   );
 }

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 
-export const metadata: Metadata = { title: "Topic Trends" };
+export const metadata: Metadata = { title: "Trends" };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   return children;

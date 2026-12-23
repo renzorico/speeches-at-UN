@@ -1,287 +1,257 @@
 "use client";
 
-import type { Data, Frame, Layout } from "plotly.js";
-import { useMemo } from "react";
-import Plot from "@/components/Plot";
-import { Controls, Loading, PageHeader, SelectField } from "@/components/ui";
-import { type UmapData, useJson } from "@/lib/data";
-import { formatTopic } from "@/lib/topics";
+import { useMemo, useState } from "react";
+import Bubbles, { type Bounds, type Bubble } from "@/components/Bubbles";
+import Timeline, { YearBars } from "@/components/Timeline";
+import TopicTags from "@/components/TopicTags";
+import { Field, Loading, Switch, Workspace } from "@/components/ui";
+import { formatCountry, MISSING_CONTINENTS } from "@/lib/countries";
+import { type Meta, type UmapData, useJson } from "@/lib/data";
+import { usePlayer } from "@/lib/hooks";
+import { pageAt } from "@/lib/pages";
+import { DEFAULT_TOPIC, TOPIC_ORDER, topicVars } from "@/lib/palette";
 import { useUrlNumber, useUrlState } from "@/lib/useUrlState";
 
-const YEAR_MIN = 1946;
-const YEAR_MAX = 2021;
+const PAGE = pageAt("/umap");
+const YEARS = Array.from({ length: 76 }, (_, offset) => 1946 + offset);
+const ALL_COUNTRIES = "all";
+const TRAVEL = "top";
 const DEFAULT_YEAR = 2000;
-const LABELED_COUNTRIES = 8;
-const TRAJECTORY_COUNTRIES = 10;
-const MISSING_YEAR_SIZE = 1;
-const FRAME_MS = 700;
-const TRANSITION_MS = 300;
+const TRAVELLERS = 10;
+const TRAIL_YEARS = 8;
+const MISSING_YEAR_COUNT = 1;
+const FRAME_MS = 900;
 
-const SET2 = ["#66c2a5", "#fc8d62", "#8da0cb", "#e78ac3", "#a6d854", "#ffd92f", "#e5c494", "#b3b3b3"];
-const DARK24 = [
-  "#2E91E5", "#E15F99", "#1CA71C", "#FB0D0D", "#DA16FF", "#222A2A", "#B68100", "#750D86", "#EB663B", "#511CFB",
-];
-
-const HIDDEN_AXIS = { showgrid: false, zeroline: false, showticklabels: false, title: { text: "" } };
+/** In the order of UmapData.continents. */
+const CONTINENT_COLOURS = ["#e3342a", "#ff8a1c", "#2a49b8", "#8748d8", "#0fa968", "#f56fb4", "#8b92a0"];
+const TRAVEL_COLOURS = [...CONTINENT_COLOURS.slice(0, 6), "#15b5c6", "#95cb35", "#7c2a1c", "#15171c"];
 
 interface Point {
-  year: number;
   x: number;
   y: number;
   count: number;
 }
 
-/** Linear interpolation across missing years; ends take the nearest known value (matches the Streamlit app). */
+/** Linear interpolation across missing years; the ends take the nearest known value. */
 function fillYears(points: Map<number, Point>, years: number[]): Point[] {
   const known = years.filter((year) => points.has(year));
   return years.map((year) => {
     const exact = points.get(year);
     if (exact) return exact;
-
-    const before = [...known].reverse().find((candidate) => candidate < year);
+    const before = known.findLast((candidate) => candidate < year);
     const after = known.find((candidate) => candidate > year);
-    const low = before !== undefined ? points.get(before) : undefined;
-    const high = after !== undefined ? points.get(after) : undefined;
-
-    let x: number;
-    let y: number;
+    const low = before === undefined ? undefined : points.get(before);
+    const high = after === undefined ? undefined : points.get(after);
     if (low && high && before !== undefined && after !== undefined) {
       const ratio = (year - before) / (after - before);
-      x = low.x + (high.x - low.x) * ratio;
-      y = low.y + (high.y - low.y) * ratio;
-    } else {
-      const edge = (low ?? high) as Point;
-      x = edge.x;
-      y = edge.y;
+      return {
+        x: low.x + (high.x - low.x) * ratio,
+        y: low.y + (high.y - low.y) * ratio,
+        count: MISSING_YEAR_COUNT,
+      };
     }
-    return { year, x, y, count: MISSING_YEAR_SIZE };
+    const edge = (low ?? high) as Point;
+    return { x: edge.x, y: edge.y, count: MISSING_YEAR_COUNT };
   });
 }
 
-function UmapBody({ data }: { data: UmapData }) {
-  const [topicName, setTopicName] = useUrlState("topic", data.topics[0]);
-  const [year, setYear] = useUrlNumber("year", DEFAULT_YEAR);
+function boundsOf(points: { x: number; y: number }[]): Bounds {
+  const xs = points.map((point) => point.x);
+  const ys = points.map((point) => point.y);
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+}
+
+/** Every country that spoke about the topic in a year. */
+function yearBubbles(data: UmapData, codes: Map<string, string>, topicIndex: number, year: number): (Bubble & { continent: number })[] {
+  return data.rows
+    .filter((row) => row[0] === year && row[2] === topicIndex)
+    .map((row) => {
+      const known = data.continents.indexOf(MISSING_CONTINENTS[data.countries[row[1]]] ?? "");
+      return { row, continent: known === -1 ? row[6] : known };
+    })
+    .map(({ row, continent }) => ({
+      id: data.countries[row[1]],
+      name: formatCountry(data.countries[row[1]]),
+      code: codes.get(data.countries[row[1]]) ?? "",
+      count: row[3],
+      x: row[4],
+      y: row[5],
+      continent,
+      colour: CONTINENT_COLOURS[continent % CONTINENT_COLOURS.length],
+    }));
+}
+
+function UmapBody({ data, meta }: { data: UmapData; meta: Meta }) {
+  const [topicName, setTopicName] = useUrlState("topic", DEFAULT_TOPIC);
+  const [urlYear, setUrlYear] = useUrlNumber("year", DEFAULT_YEAR);
+  const [view, setView] = useUrlState("view", ALL_COUNTRIES);
+  const [continent, setContinent] = useState<number | null>(null);
+  const player = usePlayer(YEARS.length, FRAME_MS, {
+    start: Math.min(YEARS.length - 1, Math.max(0, urlYear - YEARS[0])),
+    autoplay: false,
+  });
   const topicIndex = Math.max(0, data.topics.indexOf(topicName));
   const topic = data.topics[topicIndex];
-  const clampedYear = Math.min(YEAR_MAX, Math.max(YEAR_MIN, year));
+  const year = YEARS[player.at];
+  const travelling = view === TRAVEL;
 
-  const yearTraces = useMemo(() => {
-    const rows = data.rows.filter((row) => row[0] === clampedYear && row[2] === topicIndex);
-    const labeled = new Set(
-      [...rows].sort((a, b) => b[3] - a[3]).slice(0, LABELED_COUNTRIES).map((row) => row[1]),
-    );
-    const traces: Data[] = data.continents.map((continent, continentIndex) => {
-      const group = rows.filter((row) => row[6] === continentIndex);
-      return {
-        type: "scatter",
-        mode: "text+markers",
-        name: continent,
-        x: group.map((row) => row[4]),
-        y: group.map((row) => row[5]),
-        text: group.map((row) => (labeled.has(row[1]) ? data.countries[row[1]] : "")),
-        hovertext: group.map((row) => `${data.countries[row[1]]} (${row[3]} paragraphs)`),
-        hoverinfo: "text",
-        textposition: "top center",
-        textfont: { size: 10 },
-        marker: {
-          size: group.map((row) => row[3]),
-          sizemode: "area",
-          sizeref: (2 * Math.max(1, ...rows.map((row) => row[3]))) / 40 ** 2,
-          sizemin: 4,
-          color: SET2[continentIndex % SET2.length],
-        },
-      } satisfies Data;
-    });
-    return { traces, rowCount: rows.length };
-  }, [data, clampedYear, topicIndex]);
-
-  const trajectory = useMemo(() => {
-    const topicRows = data.rows.filter((row) => row[2] === topicIndex && row[3] > 0);
+  const { travellers, bounds, perYear } = useMemo(() => {
+    const rows = data.rows.filter((row) => row[2] === topicIndex && row[3] > 0);
     const totals = new Map<number, number>();
-    for (const row of topicRows) totals.set(row[1], (totals.get(row[1]) ?? 0) + row[3]);
-    const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, TRAJECTORY_COUNTRIES).map(([c]) => c);
-    const years = [...new Set(topicRows.map((row) => row[0]))].sort((a, b) => a - b);
-    if (top.length === 0 || years.length === 0) return null;
-
-    const filled = top.map((country) => {
-      const points = new Map<number, Point>();
-      for (const row of topicRows) {
-        if (row[1] === country) points.set(row[0], { year: row[0], x: row[4], y: row[5], count: row[3] });
-      }
-      return fillYears(points, years);
-    });
-
-    const allPoints = filled.flat();
-    const xs = allPoints.map((p) => p.x);
-    const ys = allPoints.map((p) => p.y);
-    const xPad = (Math.max(...xs) - Math.min(...xs)) * 0.08;
-    const yPad = (Math.max(...ys) - Math.min(...ys)) * 0.08;
-    const maxCount = Math.max(...allPoints.map((p) => p.count));
-
-    const traceFor = (yearIndex: number): Data[] =>
-      filled.map((series, index) => {
-        const point = series[yearIndex];
-        return {
-          type: "scatter",
-          mode: "text+markers",
-          name: data.countries[top[index]],
-          x: [point.x],
-          y: [point.y],
-          text: [data.countries[top[index]]],
-          hovertext: [`${data.countries[top[index]]} (${point.count})`],
-          hoverinfo: "text",
-          textposition: "middle center",
-          textfont: { size: 9, color: "white" },
-          marker: {
-            size: [point.count],
-            sizemode: "area",
-            sizeref: (2 * maxCount) / 50 ** 2,
-            sizemin: 6,
-            color: DARK24[index % DARK24.length],
-          },
-        } satisfies Data;
-      });
-
-    const frames: Partial<Frame>[] = years.map((frameYear, yearIndex) => ({
-      name: String(frameYear),
-      data: traceFor(yearIndex),
+    const amounts = new Array<number>(YEARS.length).fill(0);
+    for (const row of rows) {
+      totals.set(row[1], (totals.get(row[1]) ?? 0) + row[3]);
+      amounts[row[0] - YEARS[0]] += 1;
+    }
+    const top = [...totals].sort((one, other) => other[1] - one[1]).slice(0, TRAVELLERS);
+    const paths = top.map(([country], index) => ({
+      name: data.countries[country],
+      colour: TRAVEL_COLOURS[index],
+      path: fillYears(
+        new Map(rows.filter((row) => row[1] === country).map((row) => [row[0], { x: row[4], y: row[5], count: row[3] }])),
+        YEARS,
+      ),
     }));
-
-    const layout: Partial<Layout> = {
-      title: { text: `${formatTopic(topic)} — top ${TRAJECTORY_COUNTRIES} countries, ${years[0]}–${years[years.length - 1]}` },
-      height: 620,
-      margin: { l: 0, r: 0, t: 40, b: 0 },
-      xaxis: { ...HIDDEN_AXIS, range: [Math.min(...xs) - xPad, Math.max(...xs) + xPad] },
-      yaxis: { ...HIDDEN_AXIS, range: [Math.min(...ys) - yPad, Math.max(...ys) + yPad] },
-      updatemenus: [
-        {
-          type: "buttons",
-          showactive: false,
-          x: 0,
-          y: -0.02,
-          yanchor: "top",
-          buttons: [
-            {
-              label: "▶ Play",
-              method: "animate",
-              args: [null, { fromcurrent: true, frame: { duration: FRAME_MS, redraw: true }, transition: { duration: TRANSITION_MS } }],
-            },
-            {
-              label: "❚❚ Pause",
-              method: "animate",
-              args: [[null], { mode: "immediate", frame: { duration: 0, redraw: false }, transition: { duration: 0 } }],
-            },
-          ],
-        },
-      ],
-      sliders: [
-        {
-          currentvalue: { prefix: "Year: " },
-          pad: { t: 40 },
-          steps: years.map((frameYear) => ({
-            label: String(frameYear),
-            method: "animate",
-            args: [[String(frameYear)], { mode: "immediate", frame: { duration: TRANSITION_MS, redraw: true }, transition: { duration: TRANSITION_MS } }],
-          })),
-        },
-      ],
+    return {
+      perYear: amounts,
+      // The same frame for every year, so that a country that moves on the screen has really moved.
+      bounds: boundsOf(paths.flatMap(({ path }) => path)),
+      travellers: paths,
     };
+  }, [data, topicIndex]);
 
-    return { initial: traceFor(0), frames, layout };
-  }, [data, topicIndex, topic]);
+  const codes = useMemo(() => new Map(meta.countries.map((name, index) => [name, meta.iso[index]])), [meta]);
+  const everyone = useMemo(() => yearBubbles(data, codes, topicIndex, year), [data, codes, topicIndex, year]);
+  const present = data.continents
+    .map((name, index) => ({ name, index }))
+    .filter(({ index }) => everyone.some((bubble) => bubble.continent === index));
+  const shown = useMemo(() => {
+    const picked = everyone.some((bubble) => bubble.continent === continent);
+    return everyone.map((bubble) => ({ ...bubble, faded: picked && bubble.continent !== continent }));
+  }, [everyone, continent]);
 
   return (
-    <>
-      <Controls>
-        <SelectField
-          label="Topic"
-          value={topic}
-          options={data.topics.map((name) => ({ value: name, label: formatTopic(name) }))}
-          onChange={setTopicName}
-        />
-        <div className="sm:col-span-2">
-          <label htmlFor="umap-year" className="mb-1 block text-sm font-medium text-slate-700">
-            Year: {clampedYear}
-          </label>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              aria-label="Previous year"
-              onClick={() => setYear(Math.max(YEAR_MIN, clampedYear - 1))}
-              className="rounded-md border border-slate-300 px-3 py-1 hover:border-un-blue"
-            >
-              ◀
-            </button>
-            <input
-              id="umap-year"
-              type="range"
-              min={YEAR_MIN}
-              max={YEAR_MAX}
-              value={clampedYear}
-              onChange={(event) => setYear(Number(event.target.value))}
-              className="flex-1 accent-un-blue"
+    <Workspace
+      page={PAGE}
+      style={topicVars(topic)}
+      controls={
+        <>
+          <Field label="Show">
+            <Switch
+              label="Show"
+              value={travelling ? TRAVEL : ALL_COUNTRIES}
+              options={[
+                { value: ALL_COUNTRIES, label: "Everyone" },
+                { value: TRAVEL, label: "Top ten" },
+              ]}
+              onChange={setView}
             />
-            <button
-              type="button"
-              aria-label="Next year"
-              onClick={() => setYear(Math.min(YEAR_MAX, clampedYear + 1))}
-              className="rounded-md border border-slate-300 px-3 py-1 hover:border-un-blue"
-            >
-              ▶
-            </button>
-          </div>
-        </div>
-      </Controls>
-
-      {yearTraces.rowCount < 5 ? (
-        <p className="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
-          Only {yearTraces.rowCount} {yearTraces.rowCount === 1 ? "country" : "countries"} discussed this topic in{" "}
-          {clampedYear}. This is expected for niche topics or early years — try a different year or topic.
-        </p>
-      ) : null}
-      <Plot
-        data={yearTraces.traces}
-        layout={{
-          title: { text: `${formatTopic(topic)} — ${clampedYear}` },
-          height: 580,
-          margin: { l: 0, r: 0, t: 40, b: 0 },
-          xaxis: HIDDEN_AXIS,
-          yaxis: HIDDEN_AXIS,
+          </Field>
+          <Field label="Topic">
+            <TopicTags
+              topics={TOPIC_ORDER.filter((name) => data.topics.includes(name))}
+              active={[topic]}
+              onToggle={setTopicName}
+            />
+          </Field>
+        </>
+      }
+      read={
+        <>
+          <p className="finding">
+            {everyone.length === 0
+              ? `Nobody spoke about this in ${year}`
+              : `${everyone.length} ${everyone.length === 1 ? "country" : "countries"} spoke about this in ${year}`}
+          </p>
+          {travelling ? (
+            <>
+              <p>The ten that spoke about it the most, and where they were in the eight years before.</p>
+              <ul className="legend legend--read">
+                {travellers.map(({ name, colour }) => (
+                  <li key={name}>
+                    <i style={{ background: colour }} aria-hidden="true" />
+                    {formatCountry(name)}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <Field label="Continents">
+              <ul className="legend">
+                {present.map(({ name, index }) => (
+                  <li key={name}>
+                    <button
+                      type="button"
+                      aria-pressed={continent === index}
+                      onClick={() => setContinent(continent === index ? null : index)}
+                    >
+                      <i style={{ background: CONTINENT_COLOURS[index] }} aria-hidden="true" />
+                      {name}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </Field>
+          )}
+          <p className="note">
+            {travelling
+              ? "UMAP places them from the language model’s vectors. Only distance matters, not up or down."
+              : "Point at a country to see the three closest to it. UMAP places them from the language model’s vectors. Here they are moved apart so that none overlap."}
+            {travelling ? " A tiny circle is a year with nothing on the topic, where the position is estimated." : ""}
+          </p>
+        </>
+      }
+    >
+      <div className="view">
+        <strong className="big-year">{year}</strong>
+        <Bubbles
+          bounds={travelling ? bounds : undefined}
+          label={`Countries in ${year}, close together when they spoke in similar words.`}
+          trails={
+            travelling
+              ? travellers.map(({ name, colour, path }) => ({
+                  id: name,
+                  colour,
+                  points: path.slice(Math.max(0, player.at - TRAIL_YEARS), player.at + 1),
+                }))
+              : undefined
+          }
+          bubbles={
+            travelling
+              ? travellers.map(({ name, colour, path }) => ({
+                  id: name,
+                  name: formatCountry(name),
+                  colour,
+                  code: codes.get(name) ?? "",
+                  ...path[player.at],
+                }))
+              : shown
+          }
+        />
+      </div>
+      <Timeline
+        firstYear={YEARS[0]}
+        length={YEARS.length}
+        at={player.at}
+        running={player.running}
+        onToggle={player.toggle}
+        onPick={(next) => {
+          player.pick(next);
+          setUrlYear(YEARS[next]);
         }}
-      />
-
-      <h2 className="mb-2 mt-10 text-xl font-semibold">Topic trajectory over time</h2>
-      <p className="mb-4 max-w-3xl text-sm text-slate-600">
-        The {TRAJECTORY_COUNTRIES} countries with the most speeches on this topic across all years, animated over time.
-        Bubble size = paragraphs that year (small = few speeches that year). Countries close together used similar
-        language. Press Play to animate.
-      </p>
-      {trajectory ? (
-        <Plot key={topic} data={trajectory.initial} frames={trajectory.frames} layout={trajectory.layout} />
-      ) : (
-        <p className="text-slate-600">No data for this topic.</p>
-      )}
-    </>
+      >
+        <YearBars values={perYear} at={player.at} />
+      </Timeline>
+    </Workspace>
   );
 }
 
 export default function UmapPage() {
   const umap = useJson<UmapData>("/data/umap.json");
-  return (
-    <>
-      <PageHeader
-        title="Speech Similarity Map"
-        caption={
-          <>
-            Each bubble is one country&apos;s speeches on the selected topic in a given year.{" "}
-            <strong>The axes have no fixed meaning</strong> — positions are computed by UMAP, which groups countries by
-            how similar their language is. <strong>Distance is what matters</strong>: countries close together spoke
-            about the topic in a very similar way. Bubbles are labelled for the {LABELED_COUNTRIES} most active
-            speakers.
-          </>
-        }
-      />
-      {umap.data ? <UmapBody data={umap.data} /> : <Loading error={umap.error} />}
-    </>
+  const meta = useJson<Meta>("/data/meta.json");
+  return umap.data && meta.data ? (
+    <UmapBody data={umap.data} meta={meta.data} />
+  ) : (
+    <Loading page={PAGE} error={umap.error ?? meta.error} />
   );
 }

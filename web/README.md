@@ -22,6 +22,8 @@ Needed only when the source data in `../streamlit/` changes. Run from the repo r
 ```bash
 pip install pandas pyarrow nltk pycountry
 python scripts/export_web_data.py
+python scripts/build_model_data.py                      # what the topic model sees (about 5 minutes; needs sentence-transformers and umap-learn)
+python scripts/build_world_data.py <ne_countries.geojson>  # country shapes, from Natural Earth
 ```
 
 ## Set up search (Supabase)
@@ -31,9 +33,10 @@ python scripts/export_web_data.py
 3. Load the data (truncates and reloads `public.paragraphs`):
    ```bash
    pip install "psycopg[binary]" pandas pyarrow
-   export SUPABASE_DB_URL='postgresql://postgres:<password>@db.<ref>.supabase.co:5432/postgres'
+   export SUPABASE_DB_URL='<session pooler connection string>'
    python scripts/load_supabase.py
    ```
+   Use the *session pooler* string from the Supabase Connect dialog; the direct one needs IPv6.
 4. Copy `.env.example` to `.env.local` and fill in `SUPABASE_URL` and `SUPABASE_ANON_KEY`.
 
 ## Deploy on Vercel
@@ -43,9 +46,24 @@ python scripts/export_web_data.py
 3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` as environment variables (not `NEXT_PUBLIC_`).
 4. Deploy.
 
+## Design
+
+- White, heavy type (Schibsted Grotesk), and one colour per topic. The topic in view colours the page.
+- Every page except the home page and Search fits one laptop screen: choose on the left, look in the middle, read on the
+  right (`Workspace` in `components/ui.tsx`).
+- `components/Globe.tsx` draws the turning globe on canvas, and `components/Ribbons.tsx` the ranked ribbons of Trends.
+- Similarity spreads the UMAP positions out and moves the circles apart (`lib/spread.ts`), so the picture shows who is near
+  whom, not exact distances. The three closest countries come from the real positions.
+- Topic names and colours are in `lib/palette.ts`. A page takes a colour with `topicVars(topic)`.
+- The home page is in `components/home/`: the race, then what the model sees. Its data comes from
+  `scripts/build_model_data.py`, which runs the same model as `project/classify_topics.py`.
+
 ## Differences from the Streamlit app
 
 - Word clouds use precomputed counts (top 100 terms per country-year), so "All years"/"All countries" views are
   approximations built from those lists.
 - Search uses Postgres full-text search: words match inflections (`war` finds `wars`), quotes match phrases.
-- The choropleth maps join on ISO-3 codes instead of country names.
+- Search can be narrowed by country, year and topic, and returns the first 10, 20 or 50 results. It does not count
+  every match, because that made common words take more than 8 seconds.
+- Charts are hand-made SVG and canvas instead of Plotly, so there is no zoom or pan.
+- The home map is drawn from above the North Pole. The other maps are globes. All join on ISO-3 codes instead of country names.
