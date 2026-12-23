@@ -46,6 +46,9 @@ python scripts/build_world_data.py <ne_countries.geojson>  # country shapes, fro
 3. Add `SUPABASE_URL` and `SUPABASE_ANON_KEY` as environment variables (not `NEXT_PUBLIC_`).
 4. Deploy.
 
+Supabase pauses a free project after about a week without activity. `vercel.json` calls `/api/keep-awake` once a day,
+which reads one row to prevent that.
+
 ## Design
 
 - White, heavy type (Schibsted Grotesk), and one colour per topic. The topic in view colours the page.
