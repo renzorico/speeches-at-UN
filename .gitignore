@@ -1,11 +1,14 @@
 # Data (too large for git)
-raw_data/
-data/
+/raw_data/
+/data/
 
 # Secrets & credentials
 .env
+.env.*
+!.env.example
 .envrc
-*.json
+# Credential-style JSON at repo root only; web/ app JSON (package.json, data) is tracked
+/*.json
 **/.streamlit/secrets.toml
 
 # Python
